@@ -1,0 +1,145 @@
+[project]
+name = "berber"
+version = "0.1.0"
+description = "Multi-tenant appointment booking backend for barbershops and salons."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "pydantic[email]>=2.9.0",
+    "pydantic-settings>=2.6.0",
+    "sqlalchemy[asyncio]>=2.0.36",
+    "asyncpg>=0.30.0",
+    "alembic>=1.14.0",
+    "redis>=5.2.0",
+    "httpx>=0.28.0",
+    "arq>=0.26.0",
+    "pyjwt>=2.10.0",
+    "pwdlib[argon2]>=0.2.1",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "pytest-cov>=6.0.0",
+    "ruff>=0.8.0",
+    "mypy>=1.13.0",
+    "types-pyyaml>=6.0.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
+
+[tool.uv]
+package = true
+
+# ---------------------------------------------------------------------------
+# ruff — lint + format
+# ---------------------------------------------------------------------------
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["app", "tests"]
+extend-exclude = ["migrations/versions"]
+
+[tool.ruff.lint]
+select = [
+    "A",     # builtin shadowing
+    "ANN",   # flake8-annotations — every function is annotated
+    "ASYNC", # flake8-async — blocking calls in async code
+    "B",     # bugbear
+    "C4",    # comprehensions
+    "DTZ",   # naive datetimes
+    "E",     # pycodestyle errors
+    "F",     # pyflakes
+    "I",     # isort
+    "N",     # pep8-naming
+    "PL",    # pylint
+    "PT",    # pytest style
+    "RET",   # return statements
+    "RUF",   # ruff-specific
+    "S",     # bandit
+    "SIM",   # simplify
+    "T20",   # no print()
+    "TID",   # tidy imports
+    "UP",    # pyupgrade
+    "W",     # pycodestyle warnings
+]
+ignore = [
+    "ANN401", # Any is legitimate in validators / **kwargs passthroughs
+    "B008",   # FastAPI's Depends() in defaults
+    # Turkish is a first-class language here: 'ı', 'İ', 'ş' are correct
+    # spelling, not homoglyph smuggling.
+    "RUF001",
+    "RUF002",
+    "RUF003",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "PLR2004", "PLR0913"]
+# S608: DDL cannot use bound parameters; the interpolated names are constants.
+"migrations/**" = ["ANN", "INP001", "S608"]
+"app/core/config.py" = ["N815"] # settings are SCREAMING_CASE by convention
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.ruff.lint.isort]
+known-first-party = ["app", "tests"]
+
+[tool.ruff.lint.pylint]
+# Builders, HTTP wrappers and the composition root's services legitimately take
+# several keyword-only arguments. AuthService takes nine: the flows it
+# orchestrates each need their own collaborator, and splitting it into three
+# services would move the seam without removing the dependencies.
+max-args = 10
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+# ---------------------------------------------------------------------------
+# mypy — strict
+# ---------------------------------------------------------------------------
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+warn_no_return = true
+show_error_codes = true
+pretty = true
+plugins = ["pydantic.mypy"]
+exclude = ["^migrations/versions/"]
+
+[[tool.mypy.overrides]]
+module = ["arq.*"]
+ignore_missing_imports = true
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+warn_required_dynamic_aliases = true
+
+# ---------------------------------------------------------------------------
+# pytest
+# ---------------------------------------------------------------------------
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-q --strict-markers --strict-config"
+markers = [
+    "integration: needs a live PostgreSQL/Redis (skipped automatically when absent)",
+]
+
+[tool.coverage.run]
+source = ["app"]
+omit = ["app/workers/*"]
+
+[tool.coverage.report]
+show_missing = true
