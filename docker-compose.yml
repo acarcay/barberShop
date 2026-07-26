@@ -1,0 +1,104 @@
+name: berber
+
+# Two database roles, by design. `migrate` connects as the owner because it
+# alters the schema; `api` and `worker` connect as berber_app, which owns
+# nothing and is not a superuser, so Row Level Security is actually enforced
+# against them. See .env.example for the full reasoning.
+x-app-database-url: &app_database_url
+  postgresql+asyncpg://berber_app:berber_app_dev_password@db:5432/berber
+
+x-owner-database-url: &owner_database_url postgresql+asyncpg://berber:berber@db:5432/berber
+
+x-app-environment: &app_environment
+  ENVIRONMENT: local
+  LOG_LEVEL: INFO
+  DATABASE_URL: *app_database_url
+  MIGRATION_DATABASE_URL: *owner_database_url
+  REDIS_URL: redis://redis:6379/0
+  SECRET_KEY: insecure-dev-secret-key-change-me
+
+services:
+  # Runs to completion before api and worker start. Also the step that grants
+  # berber_app its LOGIN password, so it must precede anything using it.
+  migrate:
+    build:
+      context: .
+      target: dev
+    command: alembic upgrade head
+    environment: *app_environment
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build:
+      context: .
+      target: dev
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir app
+    environment: *app_environment
+    ports:
+      - "8000:8000"
+    volumes:
+      # Source is bind-mounted for hot reload; the container's virtualenv is
+      # masked by an anonymous volume so the host's .venv never shadows it.
+      - ./:/app
+      - /app/.venv
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: .
+      target: dev
+    command: arq app.workers.settings.WorkerSettings
+    environment: *app_environment
+    volumes:
+      - ./:/app
+      - /app/.venv
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: berber
+      POSTGRES_PASSWORD: berber
+      POSTGRES_DB: berber
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U berber -d berber"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--save", ""]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:

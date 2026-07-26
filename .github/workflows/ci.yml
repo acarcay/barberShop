@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_FROZEN: "1"
+
+jobs:
+  quality:
+    name: Lint & type-check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Install dependencies
+        run: uv sync --all-groups
+
+      - name: ruff format
+        run: uv run ruff format --check .
+
+      - name: ruff lint
+        run: uv run ruff check --output-format=github .
+
+      - name: mypy
+        run: uv run mypy app tests scripts
+
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+
+    services:
+      db:
+        image: postgres:16
+        env:
+          POSTGRES_USER: berber
+          POSTGRES_PASSWORD: berber
+          POSTGRES_DB: berber_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U berber -d berber_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    env:
+      ENVIRONMENT: test
+      # Two roles, as in every other environment: the application connects as
+      # the unprivileged berber_app so RLS is actually enforced against it, and
+      # Alembic connects as the owner. The migration grants berber_app LOGIN
+      # using the password from DATABASE_URL, so these must agree.
+      DATABASE_URL: postgresql+asyncpg://berber_app:ci_app_password@localhost:5432/berber_test
+      MIGRATION_DATABASE_URL: postgresql+asyncpg://berber:berber@localhost:5432/berber_test
+      REDIS_URL: redis://localhost:6379/0
+      SECRET_KEY: ci-only-secret-key-not-used-anywhere-else-padded-past-32-bytes
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Install dependencies
+        run: uv sync --all-groups
+
+      - name: Apply migrations
+        run: uv run alembic upgrade head
+
+      - name: Seed demo data
+        # Exercises every table, constraint and cascade in one pass.
+        run: uv run python -m scripts.seed
+
+      - name: Run tests
+        run: uv run pytest --cov --cov-report=term-missing
