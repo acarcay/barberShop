@@ -17,10 +17,14 @@ Interactive docs: <http://localhost:8000/docs>
 
 ```bash
 uv sync
+cp .env.example .env          # defines both database URLs
 docker compose up -d db redis
-uv run alembic upgrade head
+uv run alembic upgrade head   # as the owner; also grants berber_app LOGIN
 uv run uvicorn app.main:app --reload
 ```
+
+The API connects as the unprivileged `berber_app` role and refuses to start if
+given owner credentials — see the two-role model in [CLAUDE.md](CLAUDE.md).
 
 ## Common tasks
 
